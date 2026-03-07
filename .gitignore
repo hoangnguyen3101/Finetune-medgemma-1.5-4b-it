@@ -1,0 +1,11 @@
+checkpoints/
+*.bin
+*.pt
+*.safetensors
+*.ckpt
+*.zip
+dataset/
+data/
+*.json
+*.env
+
