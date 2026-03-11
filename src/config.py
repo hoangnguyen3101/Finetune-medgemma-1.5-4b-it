@@ -24,6 +24,7 @@ GRADIENT_ACCUMULATION_STEPS = 4
 MAX_GRAD_NORM = 0.3
 WARMUP_RATIO = 0.03
 OUTPUT_DIR = "/home/hoangnv/AICD_HA/Medgemma/checkpoints/medgemma-1.5-4b-it-sft-lora-crc100k"
+MERGED_MODEL_DIR = "/home/hoangnv/AICD_HA/Medgemma/checkpoints/medgemma-1.5-4b-it-merged"
 
 # Tissue Classes for Classification
 TISSUE_CLASSES = [

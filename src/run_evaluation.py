@@ -1,10 +1,11 @@
 import os
 import torch
 import evaluate
+import gc
 from transformers import pipeline
 from datasets import ClassLabel
 from dataset import load_test_dataset, processor
-from config import MODEL_ID, TISSUE_CLASSES, OUTPUT_DIR
+from config import MODEL_ID, TISSUE_CLASSES, OUTPUT_DIR, MERGED_MODEL_DIR
 
 # Metric configurations
 accuracy_metric = evaluate.load("accuracy")
@@ -52,34 +53,41 @@ def evaluate_baseline(test_data, label_feature, references):
     pt_pipe.model.generation_config.do_sample = False
     pt_pipe.model.generation_config.pad_token_id = processor.tokenizer.eos_token_id
     
-    images = [[img.convert("RGB")] for img in test_data["image"]]
-    texts = [
-        processor.apply_chat_template(msg, add_generation_prompt=True, tokenize=False).strip()
-        for msg in test_data["messages"]
-    ]
+    pt_predictions = []
+    for i in range(len(test_data)):
+        example = test_data[i]
+        image = example["image"].convert("RGB")
+        msg = example["messages"]
+        text = processor.apply_chat_template(msg, add_generation_prompt=True, tokenize=False).strip()
+        
+        output = pt_pipe(
+            text=text,
+            images=[image],
+            max_new_tokens=40,
+            return_full_text=False,
+        )
+        pt_predictions.append(postprocess(output, label_feature))
+        
+        if i % 100 == 0:
+            print("Processed {}/{} baseline images...".format(i, len(test_data)))
 
-    pt_outputs = pt_pipe(
-        text=texts,
-        images=images,
-        max_new_tokens=40,
-        batch_size=64,
-        return_full_text=False,
-    )
-
-    pt_predictions = [postprocess(out, label_feature) for out in pt_outputs]
     pt_metrics = compute_metrics(pt_predictions, references)
-    print(f"Baseline metrics: {pt_metrics}")
+    print("Baseline metrics: {}".format(pt_metrics))
     
     del pt_pipe
+    gc.collect()
     torch.cuda.empty_cache()
 
 
 def evaluate_finetuned(test_data, label_feature, references):
-    print("Evaluating Fine-tuned Model...")
+    print("Evaluating Fine-tuned Model (Merged)...")
     
+    model_path = MERGED_MODEL_DIR if os.path.exists(MERGED_MODEL_DIR) else OUTPUT_DIR
+    print("Loading model from: {}".format(model_path))
+
     ft_pipe = pipeline(
         "image-text-to-text",
-        model=OUTPUT_DIR,
+        model=model_path,
         processor=processor,
         torch_dtype=torch.bfloat16,
         device_map="auto"
@@ -89,28 +97,37 @@ def evaluate_finetuned(test_data, label_feature, references):
     ft_pipe.model.generation_config.pad_token_id = processor.tokenizer.eos_token_id
     processor.tokenizer.padding_side = "left"
     
-    images = [[img.convert("RGB")] for img in test_data["image"]]
-    texts = [
-        processor.apply_chat_template(msg, add_generation_prompt=True, tokenize=False).strip()
-        for msg in test_data["messages"]
-    ]
+    ft_predictions = []
+    for i in range(len(test_data)):
+        example = test_data[i]
+        image = example["image"].convert("RGB")
+        msg = example["messages"]
+        text = processor.apply_chat_template(msg, add_generation_prompt=True, tokenize=False).strip()
+        
+        output = ft_pipe(
+            text=text,
+            images=[image],
+            max_new_tokens=20,
+            return_full_text=False,
+        )
+        ft_predictions.append(postprocess(output, label_feature, do_full_match=True))
+        
+        if i % 100 == 0:
+            print("Processed {}/{} fine-tuned images...".format(i, len(test_data)))
 
-    ft_outputs = ft_pipe(
-        text=texts,
-        images=images,
-        max_new_tokens=20,
-        batch_size=1,
-        return_full_text=False,
-    )
-
-    ft_predictions = [postprocess(out, label_feature, do_full_match=True) for out in ft_outputs]
     ft_metrics = compute_metrics(ft_predictions, references)
-    print(f"Fine-tuned metrics: {ft_metrics}")
+    print("Fine-tuned metrics: {}".format(ft_metrics))
     
     del ft_pipe
+    gc.collect()
     torch.cuda.empty_cache()
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip_baseline", action="store_true", help="Skip baseline evaluation")
+    args = parser.parse_args()
+
     print("Loading test dataset...")
     test_data = load_test_dataset()
 
@@ -122,7 +139,9 @@ def main():
     label_feature = test_data.features["label"]
     references = test_data["label"]
 
-    evaluate_baseline(test_data, label_feature, references)
+    if not args.skip_baseline:
+        evaluate_baseline(test_data, label_feature, references)
+    
     evaluate_finetuned(test_data, label_feature, references)
 
 if __name__ == "__main__":

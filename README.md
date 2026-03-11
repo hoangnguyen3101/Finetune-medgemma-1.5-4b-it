@@ -1,10 +1,23 @@
 # 🏥 MedGemma Fine-tuning — Colorectal Cancer Tissue Classification
 
-Fine-tuning **MedGemma-1.5-4B-IT** bằng **LoRA (SFT)** để phân loại mô học bệnh lý đại trực tràng (CRC) trên bộ dữ liệu **NCT-CRC-HE-100K**.
+Project thực hiện Fine-tuning **MedGemma-1.5-4B-IT** bằng kỹ thuật **LoRA (SFT)** để phân loại mô bệnh học đại trực tràng (CRC) trên bộ dữ liệu **NCT-CRC-HE-100K**.
+
+🔗 **Model Checkpoint**: [hoangnguyen311111/medgemma-1.5-4b-it-merged-lora-crc100k](https://huggingface.co/hoangnguyen311111/medgemma-1.5-4b-it-merged-lora-crc100k)
 
 ---
 
-## 📁 Cấu trúc dự án
+## 📈 Kết quả đánh giá (CRC-VAL-HE-7K)
+
+Sau khi thực hiện đánh giá trên tập dữ liệu **CRC-VAL-HE-7K** (7,180 ảnh), mô hình sau khi Fine-tuning đạt được sự cải thiện vượt bậc:
+
+| Mô hình | Accuracy | F1 Score (Weighted) |
+| :--- | :---: | :---: |
+| **MedGemma Baseline** | 43.0% | 0.352 |
+| **MedGemma Fine-tuned** | **94.2%** | **0.939** |
+
+---
+
+## 📁 Cấu trúc project
 
 ```
 Medgemma/
@@ -13,11 +26,38 @@ Medgemma/
 │   ├── dataset.py           # Load và xử lý dữ liệu
 │   ├── model.py             # Load model & cấu hình LoRA/QLoRA
 │   ├── train.py             # Script huấn luyện (SFTTrainer)
-│   ├── run_evaluation.py    # Script đánh giá (Accuracy, F1)
+│   ├── merge_model.py       # Hợp nhất trọng số LoRA vào model gốc
+│   ├── run_evaluation.py    # Script đánh giá ( Accuracy, F1)
 │   └── push_model.py        # Đẩy model lên Hugging Face Hub
 ├── requirements.txt         # Các thư viện cần cài đặt
 └── README.md
 ```
+
+---
+
+## 🔬 Báo cáo kỹ thuật Fine-tuning
+
+### 1. Quantization
+Vì MedGemma là mô hình lớn, project sử dụng kỹ thuật **QLoRA** để giảm dung lượng bộ nhớ VRAM:
+- **4-bit NormalFloat**: Mô hình gốc được load ở chế độ 4-bit thông qua **BitsAndBytesConfig**.
+- **Double Quantization**: Sử dụng `bnb_4bit_use_double_quant=True` để tối ưu hóa bộ nhớ.
+- **Compute Dtype**: Sử dụng **bfloat16** cho quá trình huấn luyện.
+
+### 2. Low-Rank Adaptation (LoRA)
+- **Rank**: Sử dụng `r=16` để cân bằng giữa khả năng học và chi phí tài nguyên.
+- **Alpha**: Thiết lập là 16.
+- **Target Modules**: Áp dụng cho **all-linear layers** để mô hình thích nghi tốt nhất với hình ảnh y khoa.
+- **Modules to Save**: Các lớp **lm_head** và **embed_tokens** được huấn luyện trực tiếp để học từ vựng y khoa chuyên sâu.
+
+### 3. Hyperparameters
+- **Learning Rate**: `2e-4`.
+- **Effective Batch Size**: 16 (Batch size 4 x Gradient Accumulation 4).
+- **Epoch**: 1 vòng trên 100,000 ảnh (NCT-CRC-HE-100K).
+
+### 4. Supervised Fine-Tuning (SFT)
+- Sử dụng thư viện **trl** và class **SFTTrainer**.
+- **Gradient Checkpointing**: Kích hoạt để tiết kiệm VRAM.
+- **Chat Template**: Định dạng dữ liệu theo đúng chuẩn hội thoại của Google MedGemma.
 
 ---
 
@@ -37,207 +77,33 @@ Medgemma/
 
 ---
 
-# 📊 Phần 1: Evaluation (Đánh giá model đã fine-tune)
+## 🚀 Hướng dẫn sử dụng
 
-## Bước 1: Tạo môi trường ảo
-
-```bash
-conda create -n medgemma python=3.11 -y
-conda activate medgemma
-```
-
-## Bước 2: Cài đặt thư viện
-
-```bash
-cd /home/hoangnv/AICD_HA/Medgemma
-pip install -r requirements.txt
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-```
-
-## Bước 3: Đăng nhập Hugging Face
-
-Bạn cần token Hugging Face để tải model. Đăng nhập bằng lệnh:
-
-```bash
-huggingface-cli login
-```
-
-> Nhập token của bạn khi được hỏi. Lấy token tại: https://huggingface.co/settings/tokens
-
-## Bước 4: Tải model đã fine-tune
-
-Model đã fine-tune được lưu trên Hugging Face Hub:
-
-🔗 **Model:** [hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k](https://huggingface.co/hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k)
-
-Tải model về thư mục `checkpoints/`:
-
-```bash
-# Cài đặt huggingface_hub nếu chưa có
-pip install huggingface_hub
-
-# Tải model
-python -c "
-from huggingface_hub import snapshot_download
-snapshot_download(
-    repo_id='hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k',
-    local_dir='./checkpoints/medgemma-1.5-4b-it-sft-lora-crc100k'
-)
-print('✅ Tải model thành công!')
-"
-```
-
-## Bước 5: Tải dataset đánh giá (CRC-VAL-HE-7K)
-
-🔗 **Dataset 7K (test):** [https://zenodo.org/records/1214456/files/CRC-VAL-HE-7K.zip](https://zenodo.org/records/1214456/files/CRC-VAL-HE-7K.zip)
-
-```bash
-# Tải và giải nén dataset 7K
-wget https://zenodo.org/records/1214456/files/CRC-VAL-HE-7K.zip
-unzip CRC-VAL-HE-7K.zip -d ./CRC-VAL-HE-7K
-rm CRC-VAL-HE-7K.zip
-```
-
-> Dataset sẽ được giải nén vào thư mục `./CRC-VAL-HE-7K` chứa **7,180 ảnh** mô bệnh học.
-
-## Bước 6: Chạy evaluation
-
-```bash
-cd src
-python run_evaluation.py
-```
-
-Script sẽ đánh giá cả **baseline model** (MedGemma gốc) và **fine-tuned model**, in ra kết quả:
-
-```
-Evaluating Baseline Model...
-Baseline metrics: {'accuracy': ..., 'f1': ...}
-
-Evaluating Fine-tuned Model...
-Fine-tuned metrics: {'accuracy': ..., 'f1': ...}
-```
-
----
-
-# 🚀 Phần 2: Training (Huấn luyện lại model từ đầu)
-
-Nếu bạn muốn **train lại model** từ đầu, làm theo các bước sau:
-
-## Bước 1: Tải model gốc MedGemma
-
-🔗 **Model gốc:** [google/medgemma-1.5-4b-it](https://huggingface.co/google/medgemma-1.5-4b-it)
-
-> Model sẽ được tự động tải từ Hugging Face khi chạy script train. Bạn chỉ cần đảm bảo đã đăng nhập Hugging Face (xem Bước 3 ở Phần 1).
-
-## Bước 2: Tải dataset huấn luyện (NCT-CRC-HE-100K)
-
-🔗 **Dataset 100K (train):** [https://zenodo.org/records/1214456/files/NCT-CRC-HE-100K.zip](https://zenodo.org/records/1214456/files/NCT-CRC-HE-100K.zip)
-
-```bash
-# Tải và giải nén dataset 100K
-wget https://zenodo.org/records/1214456/files/NCT-CRC-HE-100K.zip
-unzip NCT-CRC-HE-100K.zip -d ./NCT-CRC-HE-100K
-rm NCT-CRC-HE-100K.zip
-```
-
-> Dataset sẽ được giải nén vào thư mục `./NCT-CRC-HE-100K` chứa **100,000 ảnh** mô bệnh học.
-
-## Bước 3: Cấu hình đường dẫn
-
-Mở file `src/config.py` và sửa các đường dẫn cho phù hợp:
-
-```python
-# ---- SỬA CÁC ĐƯỜNG DẪN SAU ----
-
-# Đường dẫn tới dataset 100K (train)
-DATASET_PATH = "/đường/dẫn/của/bạn/NCT-CRC-HE-100K"
-
-# Đường dẫn tới dataset 7K (test)
-TEST_DATASET_PATH = "/đường/dẫn/của/bạn/CRC-VAL-HE-7K"
-
-# Thư mục lưu model sau khi train
-OUTPUT_DIR = "/đường/dẫn/của/bạn/checkpoints/medgemma-1.5-4b-it-sft-lora-crc100k"
-```
-
-**Ví dụ** (nếu clone project về `/home/user/Medgemma`):
-
-```python
-DATASET_PATH = "/home/user/Medgemma/NCT-CRC-HE-100K"
-TEST_DATASET_PATH = "/home/user/Medgemma/CRC-VAL-HE-7K"
-OUTPUT_DIR = "/home/user/Medgemma/checkpoints/medgemma-1.5-4b-it-sft-lora-crc100k"
-```
-
-## Bước 4: (Tùy chọn) Điều chỉnh hyperparameters
-
-Trong file `src/config.py`, bạn có thể thay đổi các tham số huấn luyện:
-
-```python
-NUM_TRAIN_EPOCHS = 1                   # Số epoch
-LEARNING_RATE = 2e-4                   # Tốc độ học
-PER_DEVICE_TRAIN_BATCH_SIZE = 4        # Batch size train
-PER_DEVICE_EVAL_BATCH_SIZE = 4         # Batch size eval
-GRADIENT_ACCUMULATION_STEPS = 4        # Gradient accumulation
-MAX_GRAD_NORM = 0.3                    # Max gradient norm
-WARMUP_RATIO = 0.03                    # Warmup ratio
-TRAIN_SIZE = 9000                      # Số lượng mẫu train
-VALIDATION_SIZE = 1000                 # Số lượng mẫu validation
-```
-
-## Bước 5: Chạy training
-
-```bash
-cd src
-python train.py
-```
-
-> ⚠️ **Yêu cầu phần cứng:** GPU có ít nhất **24GB VRAM** (ví dụ: RTX 3090, RTX 4090, A100). Model sử dụng **QLoRA 4-bit quantization** để giảm bộ nhớ.
-
-Quá trình training sẽ:
-- Load dataset 100K, chia train/validation
-- Load MedGemma với 4-bit quantization + LoRA adapters
-- Train với SFTTrainer
-- Lưu model vào `OUTPUT_DIR`
-- Log metrics lên TensorBoard
-
-
-
-## 📋 Tóm tắt các lệnh
-
-### Evaluation nhanh
-
+### 1. Cài đặt môi trường
 ```bash
 conda create -n medgemma python=3.11 -y
 conda activate medgemma
 pip install -r requirements.txt
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-huggingface-cli login
-
-# Tải model fine-tuned
-python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k', local_dir='./checkpoints/medgemma-1.5-4b-it-sft-lora-crc100k')"
-
-# Tải dataset 7K
-wget https://zenodo.org/records/1214456/files/CRC-VAL-HE-7K.zip && unzip CRC-VAL-HE-7K.zip -d ./CRC-VAL-HE-7K && rm CRC-VAL-HE-7K.zip
-
-# Chạy eval
-cd src && python run_evaluation.py
 ```
 
-### Training từ đầu
-
+### 2. Đánh giá (Evaluation)
 ```bash
-# Tải dataset 100K
-wget https://zenodo.org/records/1214456/files/NCT-CRC-HE-100K.zip && unzip NCT-CRC-HE-100K.zip -d ./NCT-CRC-HE-100K && rm NCT-CRC-HE-100K.zip
+# Tải model đã merge
+python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='hoangnguyen311111/medgemma-1.5-4b-it-merged-lora-crc100k', local_dir='./checkpoints/medgemma-1.5-4b-it-merged')"
 
-# Sửa đường dẫn trong src/config.py rồi chạy
-cd src && python train.py
+# Chạy script eval
+python src/run_evaluation.py
+```
+
+### 3. Huấn luyện (Training)
+```bash
+# Sửa đường dẫn dataset trong src/config.py
+python src/train.py
 ```
 
 ---
 
 ## 📚 Tài liệu tham khảo
-
 - **MedGemma:** [google/medgemma-1.5-4b-it](https://huggingface.co/google/medgemma-1.5-4b-it)
-- **Model fine-tuned:** [hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k](https://huggingface.co/hoangnguyen311111/finetune-medgemma-1.5-4b-it-sft-lora-crc100k)
 - **Dataset (NCT-CRC-HE-100K & CRC-VAL-HE-7K):** [Zenodo - DOI 10.5281/zenodo.1214456](https://zenodo.org/records/1214456)
-- **Hướng dẫn Fine-tune với Hugging Face:** [https://colab.research.google.com/github/google-health/medgemma/blob/main/notebooks/fine_tune_with_hugging_face.ipynb](https://colab.research.google.com/github/google-health/medgemma/blob/main/notebooks/fine_tune_with_hugging_face.ipynb)
-
